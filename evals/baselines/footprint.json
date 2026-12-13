@@ -2,16 +2,16 @@
   "estimator": "bytes/2.8",
   "budgets": {
     "always_on": 168,
-    "total_md_tokens": 40670,
-    "profile:invoke": 8257,
-    "profile:author_petg": 17994,
-    "profile:author_pla": 17441,
-    "profile:author_abs": 18011,
-    "profile:author_petg_fasteners": 19810,
+    "total_md_tokens": 40308,
+    "profile:invoke": 7895,
+    "profile:author_petg": 17632,
+    "profile:author_pla": 17079,
+    "profile:author_abs": 17649,
+    "profile:author_petg_fasteners": 19448,
     "profile:reviewer": 3109,
     "profile:reviewer_fasteners": 4925,
     "profile:pattern_proposal": 512,
     "profile:bambu_export": 1440,
-    "profile:typical_run_petg_bambu": 22543
+    "profile:typical_run_petg_bambu": 22181
   }
 }

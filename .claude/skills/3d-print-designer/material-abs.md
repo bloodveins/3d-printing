@@ -1,4 +1,4 @@
-# ABS Material Reference for OpenSCAD Design
+# ABS Material Reference
 
 **Print settings (for the header):** nozzle 240C (245-250 for maximum Z-strength, +5 on the first layer), bed 100-110C, fan 0% (a 30-50% burst on bridges only), 8-15mm brim. Dry at 80C for 4-6h.
 
@@ -23,13 +23,13 @@
 
 ## Design Rules
 
-```openscad
-// === ABS-SPECIFIC PARAMETERS ===
-tolerance = 0.4;               // ABS needs more clearance than PLA (0.2) or PETG (0.3)
-ef_chamfer = 0.4;              // Slightly more elephant foot than PLA
-shrinkage_factor = 1.007;      // 0.7% compensation — adjust after calibration cube
-base_corner_radius = 2;        // Round base corners to reduce warping stress
-min_wall = 1.6;                // ABS minimum wall (thicker than PLA's 1.2mm)
+```python
+# === ABS-SPECIFIC PARAMETERS ===
+tolerance = 0.4               # ABS needs more clearance than PLA (0.2) or PETG (0.3)
+ef_chamfer = 0.4              # Slightly more elephant foot than PLA
+shrinkage_factor = 1.007      # 0.7% compensation — adjust after calibration cube
+base_corner_radius = 2        # Round base corners to reduce warping stress
+min_wall = 1.6                # ABS minimum wall (thicker than PLA's 1.2mm)
 ```
 
 **Walls** (minimum / recommended), thicker than PLA's because of shrinkage stresses: decorative 1.2 / 1.6mm; light-duty functional 1.6 / 2.0mm; structural 2.0 / 2.4mm+; impact-resistant 2.4 / 3.0mm+.

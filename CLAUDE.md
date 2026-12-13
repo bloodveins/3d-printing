@@ -5,7 +5,7 @@
 - `.claude/skills/` — AI skill source files (Claude Code native format)
 - `.claude-plugin/` — Plugin and marketplace manifests for distribution
 - `adapters/` — Auto-generated single-file versions for other AI frameworks (do not edit manually)
-- `3d-models/` — Parametric OpenSCAD models and 3D printing projects
+- `3d-models/` — Parametric models and 3D printing projects (new designs: Python/build123d `.py`; older ones: OpenSCAD `.scad`)
 - `evals/` — Skill eval harness: token cost, design quality, A/B between skill versions (see `evals/README.md`)
 - `scripts/` — Build tools
 

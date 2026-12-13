@@ -1,6 +1,6 @@
 ---
 name: 3d-print-designer
-description: 'Designs and generates parametric, FDM-print-optimized OpenSCAD (.scad) models — selects material (PLA/PETG/ABS) and optimizes for print orientation, layer adhesion, and structural strength. Triggers: "create a 3D model", "design a part", "make an OpenSCAD/.scad file", "design a bracket/enclosure/gear/mount", "something for 3D printing", or mentions CAD, STL, 3MF, FDM, filament, or printable assemblies.'
+description: 'Designs parametric, FDM-print-optimized 3D models directly in Python (build123d) and outputs print-ready STL and Bambu 3MF files — selects material (PLA/PETG/ABS) and optimizes for print orientation, layer adhesion, and structural strength. Triggers: "create a 3D model", "design a part", "make an STL", "design a bracket/enclosure/gear/mount", "something for 3D printing", or mentions CAD, OpenSCAD, STL, 3MF, FDM, filament, or printable assemblies.'
 metadata:
   tuned-for: claude-opus-5-5
   last-tuned: "2026-09-29"
@@ -8,16 +8,16 @@ metadata:
 
 # 3D Print Designer
 
-Design and generate parametric, FDM-print-optimized OpenSCAD (.scad) models.
+Design parametric, FDM-print-optimized models as Python files using build123d (exact B-rep CAD), and build them right here into the print-ready STL and 3MF with the bundled tools. No OpenSCAD. If `import build123d` fails, `python -m pip install build123d` (Python 3.10-3.13): without asking in a sandbox you control, after asking on the user's machine.
 
 ## How to work
 
 The expensive failure is reasoning too long before acting. One run thought until it hit the output cap and never wrote a file. So:
 
-- **Compute with tools, not in your head.** Fits, trig, clearances, interference and tolerance stack-ups go into the model as named derived values with `echo()` and `assert()`, or into a one-line `python -c`. Don't hand-derive coordinates in thinking.
-- **Write the .scad early.** Once the acceptance list exists (Workflow step 3), write a rough version that compiles, run the gate, then refine with edits. Several short think-act cycles beat one long plan.
+- **Compute with tools, not in your head.** Fits, trig, clearances, interference and tolerance stack-ups go into the model as named derived values with `print()` and `assert`, or into a one-line `python -c`. Don't hand-derive coordinates in thinking.
+- **Write the model early.** Once the acceptance list exists (Workflow step 3), write a rough version that builds, run the gate, then refine with edits. Several short think-act cycles beat one long plan.
 - **Pick, don't survey.** Take the simplest approach that meets the acceptance list, and mention alternatives in one line. A genuine ambiguity is a question for the user, not for extended thought.
-- **Read only what the step needs.** Each reference below says when to load it. Run the bundled `.py` tools; don't read their source (`--help` lists the options). For a long .scad, grep it or read line ranges rather than re-reading the whole file.
+- **Read only what the step needs.** Each reference below says when to load it. Run the bundled `.py` tools; don't read their source (`--help` lists the options). For a long model file, grep it or read line ranges rather than re-reading the whole file.
 
 ## Step 0: Printer (always first)
 
@@ -54,88 +54,96 @@ The same steps for a single part or an assembly.
 1. **Printer, material, supports** (Steps 0-2), loading their references.
 2. **Orientation.** Choose the print orientation that removes supports first, then puts the primary loads along the layers (XY). Model in it, with Z=0 as the build plate.
 3. **Acceptance list and design summary.** Restate the requirements as a **numbered, measurable list** with units and tolerances ("fits 18mm tube → OD ≤ 17mm", "≤ 21mm deep"), plus orientation, support strategy, structure and key dimensions. For a complex job (a mechanism, several parts, or unclear requirements), settle the open questions first: in plan mode if a user is present, otherwise state your assumptions in one line and go on.
-4. **Write the .scad** using the [file structure](#file-structure) below. Read [openscad-reference.md](openscad-reference.md) first. Encode each measurable criterion as an `assert()`.
+4. **Write the model** (`<name>.py`) using the [file structure](#file-structure) below. Read [build123d-reference.md](build123d-reference.md) first. Encode each measurable criterion as an `assert`.
 5. **Add features incrementally:** structure first (ribs, gussets, fillets), then mounting (oversize holes, heat-set bosses, slots; read the matching [pattern](#patterns) first), then support-free geometry (underside chamfers, teardrops, elephant-foot chamfer). Apply the Critical Rules as you go.
 6. **Verify:** run the gate ([Verification](#verification)) and fix until it's green.
-7. **Save the deliverables now:** the gate's `--export .` writes one STL per printable part. **On a Bambu Lab printer, also make the project 3MF now** ([bambu-3mf-export.md](bambu-3mf-export.md)), without waiting to be asked: it opens in Bambu Studio with the print settings applied. Build it from the `.scad`, or with `--mesh` from the STL. Doing this **before** the review means a slow or stalled review can't cost the user their files. Re-export after any fix.
+7. **Save the deliverables now:** the gate's `--export .` writes one STL per printable part. **On a Bambu Lab printer, also make the project 3MF now** ([bambu-3mf-export.md](bambu-3mf-export.md)), without waiting to be asked: it opens in Bambu Studio with the print settings applied. Build it from the model (`--model --part`), or with `--mesh` from the STL. Doing this **before** the review means a slow or stalled review can't cost the user their files. Re-export after any fix.
 8. **Design review:** spawn it ([Design Review](#design-review)), triage the findings, fix and re-verify.
 9. **Hand off** ([After generation](#after-generation)).
 
-**Assemblies:** make each part its own module, with a material-appropriate `tolerance` (PLA 0.2, PETG 0.3, ABS 0.4mm for sliding fits) and an `assembly()` view. Document each part's print orientation separately in PRINT SETTINGS. Add a `clash_*` part for every mating or moving pair (below) so the gate proves they don't collide.
+**Assemblies:** make each part its own function, with a material-appropriate `tolerance` (PLA 0.2, PETG 0.3, ABS 0.4mm for sliding fits) and an `assembly()` view. Document each part's print orientation separately in PRINT SETTINGS. Add a `clash_*` part for every mating or moving pair (below) so the gate proves they don't collide.
 
 ## Modifying an existing model
 
-Read the file's `DESCRIPTION` and `PRINT SETTINGS` headers first (grep or a line range). They give the printer, material, terminology map and common modifications, so don't re-ask Steps 0-2 or reload their references unless the change affects them (a material change does). Make the change through the parameters the header names, keep the asserts, and update the headers (dimensions, what changed). Then run the gate on every part and save the deliverables. Use the review tier that fits the change ([Review tiers](#review-tiers)).
+Read the file's `DESCRIPTION` and `PRINT SETTINGS` headers first (grep or a line range). They give the printer, material, terminology map and common modifications, so don't re-ask Steps 0-2 or reload their references unless the change affects them (a material change does). Make the change through the parameters the header names, keep the asserts, and update the headers (dimensions, what changed). An existing `.scad` model from before this skill moved to Python: port it to a build123d `.py` with the same parameters, headers and asserts, gate the port against the old STL's dimensions, then make the change. Then run the gate on every part and save the deliverables. Use the review tier that fits the change ([Review tiers](#review-tiers)).
 
 ## File Structure
 
-Every generated .scad file follows this structure:
+Every model is one `.py` file with this structure:
 
-```openscad
-// === DESCRIPTION ===
-// [Name]: [What it is in plain English and what problem it solves]
-// [Physical context: where it lives, what it mounts to/interfaces with,
-//  environment, forces and loads it experiences]
-//
-// Design decisions:
-//   - [Why this shape/structure was chosen]
-//   - [Why this print orientation — e.g. "loads align with XY layer plane"]
-//   - [Any non-obvious trade-offs — e.g. "thicker back wall trades material
-//     for rigidity under pumping loads"]
-//
-// Terminology → code:
-//   "the shelf"       → shelf_thick, shelf_module()
-//   "pump hole"       → tap_hole_dia, tap_hole()
-//   "side walls"      → wall_thick, side_wall()
-//   "mounting bolts"  → wall_bolt_dia, bolt_hole(), upper_bolt_z, lower_bolt_z
-//
-// Common modifications:
-//   Make shelf thicker     → shelf_thick (min 2*wall_thick for strength)
-//   Bigger pump hole       → tap_hole_dia (add 0.3mm for PETG tolerance)
-//   Move bolt positions    → upper_bolt_z, lower_bolt_z (keep ≥30mm from edges)
-//   Fit different printer   → check bracket_height/width/depth vs build volume
-//
-// Overall dimensions: [W] × [D] × [H] mm (fits [printer] [build volume])
-// Coordinate system: X = [axis], Y = [axis], Z = height from build plate
-// NOTE: Model is in print orientation — OpenSCAD preview matches the print.
-//   [If use orientation differs: "In use, Z becomes the wall-facing axis"]
-// Final review: [YYYY-MM-DD, reviewer model ID, once a final review has run]
+```python
+# === DESCRIPTION ===
+# [Name]: [What it is in plain English and what problem it solves]
+# [Physical context: where it lives, what it mounts to/interfaces with,
+#  environment, forces and loads it experiences]
+#
+# Design decisions:
+#   - [Why this shape/structure was chosen]
+#   - [Why this print orientation — e.g. "loads align with XY layer plane"]
+#   - [Any non-obvious trade-offs]
+#
+# Terminology → code:
+#   "the shelf"       → shelf_thick, shelf()
+#   "pump hole"       → tap_hole_dia, tap_hole()
+#   "mounting bolts"  → wall_bolt_dia, bolt_hole(), upper_bolt_z, lower_bolt_z
+#
+# Common modifications:
+#   Make shelf thicker     → shelf_thick (min 2*wall_thickness for strength)
+#   Bigger pump hole       → tap_hole_dia (add 0.3mm for PETG tolerance)
+#   Fit different printer  → check bracket_height/width/depth vs build volume
+#
+# Overall dimensions: [W] × [D] × [H] mm (fits [printer] [build volume])
+# Coordinate system: X = [axis], Y = [axis], Z = height from build plate
+# NOTE: Model is in print orientation — every printed part sits on Z=0 as printed.
+#   [If use orientation differs: "In use, Z becomes the wall-facing axis"]
+# Final review: [YYYY-MM-DD, reviewer model ID, once a final review has run]
 
-// === PRINT SETTINGS ===
-// Material: PLA (or PETG, etc.)
-// Layer Height: 0.2mm
-// Walls/Perimeters: 4 (1.6mm wall thickness)
-// Infill: 20% gyroid
-// Supports: None required (designed support-free — all overhangs ≤45°, horizontal holes use teardrop profile)
-// Orientation: As modeled (Z=0 = build plate). [Use-vs-print note if applicable]
-// Notes: [Any special instructions]
+# === PRINT SETTINGS ===
+# Material: PLA (or PETG, etc.)
+# Layer Height: 0.2mm
+# Walls/Perimeters: 4 (1.8mm wall thickness)
+# Infill: 20% gyroid
+# Supports: None required (designed support-free — all overhangs ≤45°, horizontal holes use teardrop profile)
+# Orientation: As modeled (Z=0 = build plate). [Use-vs-print note if applicable]
+# Notes: [Any special instructions]
 
-// === PARAMETERS ===
-// Printer settings
-nozzle_diameter = 0.4;
-layer_height = 0.2;
+from build123d import *
+import math
 
-// Part dimensions (user-configurable)
-// ...
+# === PARAMETERS ===  (one per line: `-D name=value` overrides them)
+# Printer settings
+nozzle_diameter = 0.4
+layer_height = 0.2
 
-// === DERIVED CONSTANTS ===
-extrusion_width = nozzle_diameter * 1.125;
-wall_thickness = extrusion_width * 4;  // 4 perimeters
-fudge = 0.01;                          // Boolean operation overlap
-tolerance = 0.2;                       // Mating part clearance (PLA: 0.2, PETG: 0.3, ABS: 0.4)
-ef_chamfer = 0.4;                      // Elephant foot compensation
-$fn = $preview ? 32 : 64;              // Low for preview, high for render
+# Part dimensions (user-configurable)
+# ...
 
-// === MODULES ===
-// One module per logical part/feature
+# === DERIVED CONSTANTS ===
+extrusion_width = nozzle_diameter * 1.125
+wall_thickness = extrusion_width * 4   # 4 perimeters
+fudge = 0.01                           # cutter overshoot past the faces it cuts
+tolerance = 0.2                        # mating clearance (PLA: 0.2, PETG: 0.3, ABS: 0.4)
+ef_chamfer = 0.4                       # elephant-foot compensation
+MIN = (Align.MIN, Align.MIN, Align.MIN)
+BASE = (Align.CENTER, Align.CENTER, Align.MIN)
 
-// === ASSEMBLY / RENDER ===
-// A single-part file may skip the selector; otherwise list every value (see Part names)
-part = "all"; // "all", "base", "lid", "clash_lid"
-if (part == "all")       assembly();
-if (part == "base")      base();
-if (part == "lid")       lid_print();   // flipped into print orientation, on Z=0
-if (part == "clash_lid") intersection() { base(); lid_assembled(); }  // must render empty
+# === CONTRACTS ===
+assert wall_thickness >= 2 * extrusion_width, "wall thinner than two perimeters"
+print("key derived value:", ...)       # the gate shows print() output as ECHO
+
+# === FEATURES / PARTS ===  one function per logical part or feature, each returning a shape
+def base(): ...
+def lid_assembled(): ...
+def lid_print(): return Pos(0, 0, lid_h) * Rot(180, 0, 0) * lid_assembled()   # flipped onto Z=0
+def assembly(): return [base(), lid_assembled()]
+
+# === PARTS === (the gate, renderer and 3MF tool read this)
+PARTS = {
+    "all": assembly,
+    "base": base,
+    "lid": lid_print,
+    "clash_lid": lambda: base() & lid_assembled(),   # must be empty
+}
 ```
 
 ### Description header (the highest-value block for follow-up sessions)
@@ -145,7 +153,7 @@ The `DESCRIPTION` block lets a later session modify the model without the origin
 1. **What it is:** plain-English name, purpose, the problem it solves. Assume the reader has never seen it.
 2. **Physical context:** where it lives, what it mounts to or interfaces with (product names and SKUs if known), the environment, and the loads it takes.
 3. **Design decisions:** why this shape, structure and print orientation over the alternatives, and any non-obvious trade-offs.
-4. **Terminology map:** `"user term" → param_name, module_name()` for every user-facing feature, so a later session can turn "make the shelf thicker" into the right edit.
+4. **Terminology map:** `"user term" → param_name, function_name()` for every user-facing feature, so a later session can turn "make the shelf thicker" into the right edit.
 5. **Common modifications:** likely change requests and the parameters to adjust, with their constraints (structural minimums, build-volume maximums, tolerance rules, perimeter counts).
 6. **Overall dimensions:** bounding box (W×D×H), the printer and build volume it targets, the coordinate system, and any use-vs-print orientation mapping.
 
@@ -157,11 +165,11 @@ The `PRINT SETTINGS` block specifies, in order: **material** (and why), **layer 
 
 ### Part names (the gate and the tools read them)
 
-List every value in the comment on the `part =` line. A plain name is a **printed part**, modelled in its print orientation on Z=0 as one connected body. The other values are named by what they are:
+Every entry of `PARTS` maps a name to a zero-argument function returning a build123d shape (a list of shapes is fine for views and layouts; `None` or an empty result means empty). A plain name is a **printed part**, modelled in its print orientation on Z=0 as one connected solid. The other names say what they are:
 
-- `all`, `assembly*`, `explode*`, `section*`, `view*`: views, which must compile but are never printed.
+- `all`, `assembly*`, `explode*`, `section*`, `view*`: views, which must build but are never printed.
 - `plate_*`, `*_parts`: print layouts with several bodies.
-- `clash_*`: interference checks. Each is an `intersection()` of a mating or moving pair in its assembled pose (for a mechanism, at rest, mid-travel and end of travel), and must render empty. Pose parts that rest on each other `fudge` apart: faces that touch still render a sheet.
+- `clash_*`: interference checks. Each is the `&` (intersection) of a mating or moving pair in its assembled pose (for a mechanism, at rest, mid-travel and end of travel), and must be empty. B-rep is exact, so faces that only touch give an empty result; a deliberate zero-clearance contact still deserves an `assert` on the clearance you intend.
 - `check_*`: your own diagnostics.
 
 ## Critical Rules
@@ -169,18 +177,18 @@ List every value in the comment on the `part =` line. A plain name is a **printe
 The load-bearing FDM invariants, referenced throughout.
 
 1. **Material-aware design:** wall thickness, tolerances and features change per material, so read the material reference.
-2. **Model in print orientation:** Z=0 is always the build plate, so the preview looks exactly as printed. Decide orientation before designing features, and put primary loads in the XY plane. If the part is used in another orientation, document the mapping in the header.
-3. **Parameters at top:** every dimension the user might adjust is a named variable with a comment.
+2. **Model in print orientation:** Z=0 is always the build plate, so every render looks exactly as printed. Decide orientation before designing features, and put primary loads in the XY plane. If the part is used in another orientation, document the mapping in the header.
+3. **Parameters at top:** every dimension the user might adjust is a named module-level variable, one per line, with a comment.
 4. **Nozzle-aware walls:** wall thickness is an integer multiple of the extrusion width (nozzle × 1.125). No fractional perimeters.
-5. **Fudge factor:** every `difference()` and `intersection()` cutter overshoots the faces it cuts by `fudge = 0.01`. Coincident faces produce broken geometry.
+5. **Fudge factor:** every cutter in a `-` or `&` overshoots the faces it cuts by `fudge = 0.01`. Flush cuts can leave zero-thickness skins or an invalid solid.
 6. **Bottom chamfers, top fillets:** 45° chamfers on bottom surfaces are self-supporting; fillets on top are cosmetic. No sharp internal corners (minimum 1mm fillet for stress).
-7. **Elephant-foot compensation:** apply `ef_chamfer` (0.3-0.5mm at 45°) to every bottom edge.
+7. **Elephant-foot compensation:** apply `ef_chamfer` (0.3-0.5mm at 45°) to every bottom edge (`ef_bottom()` in build123d-reference.md).
 8. **Holes oversize:** a bore is `nominal + hole compensation + fit allowance`, two separate numbers. Use the user's measured compensation if memory or the model header has one. Otherwise use this default, measured on one Bambu X1C (0.4mm nozzle, PETG): compensation **+0.30mm**; allowance **-0.08** press (interference: 0.00 slides), **+0.15** bearing, **+0.30** free-running. Where a fit matters, offer the ladder coupon in printing-guidelines.md.
 9. **No magic numbers:** every numeric value is a parameter or derived from parameters.
 10. **Prefer ribs over thick walls:** a 1.6mm rib is stronger per gram than a 5mm solid wall.
 11. **Support-free by default:** choose orientations, chamfers, teardrops and splits that eliminate supports. Accept supports only when the geometry truly needs them, then minimise contact and document why in PRINT SETTINGS.
-12. **Assert what you claim:** every measurable acceptance criterion, and every functional claim in a comment or README ("snaps in after 0.8mm", "clears the cam"), has an `assert()` behind it, or is labelled unverified.
-13. **Verify by building, then peer-review by looking:** never hand off, or claim correctness of, a model you haven't compiled. The deterministic [gate](#verification) comes first, then a fresh-eyes [Design Review](#design-review). Static code review is necessary but not sufficient.
+12. **Assert what you claim:** every measurable acceptance criterion, and every functional claim in a comment or README ("snaps in after 0.8mm", "clears the cam"), has an `assert` behind it, or is labelled unverified.
+13. **Verify by building, then peer-review by looking:** never hand off, or claim correctness of, a model you haven't built through the gate. The deterministic [gate](#verification) comes first, then a fresh-eyes [Design Review](#design-review). Static code review is necessary but not sufficient.
 
 ## Mechanical Parts
 
@@ -202,10 +210,10 @@ Read one only when its trigger matches.
 A **hard, deterministic gate** that every part must pass before the review and before hand-off:
 
 ```sh
-python "<skill-dir>/verify-model.py" model.scad --build-volume 256x256x256 --export .
+python "<skill-dir>/verify-model.py" model.py --build-volume 256x256x256 --export .
 ```
 
-It compiles every `part` value and checks each for clean stderr, one body, manifold, on the plate, and fits the build volume. `clash_*` parts must render empty. It prints `GATE: PASS` or the failing parts. If OpenSCAD isn't installed where you're running, install it in your sandbox if you can (verification.md says how). Without it there's no gate and no STL, and a `.scad` alone is not something a slicer can open. **Read [verification.md](verification.md) before your first gate run.** It covers what each failure means, contracts, reporting, and the fallback without Python. Run the gate on initial generation and after any structural change. After a minor tweak, re-run it on just the changed parts (`--parts`).
+It runs the model (every `assert` must pass), builds every `PARTS` entry and checks each for a valid B-rep, one body, manifold mesh, on the plate, and fits the build volume. `clash_*` parts must be empty. It prints `GATE: PASS` or the failing parts. Without build123d there's no gate and no STL: install it (above). **Read [verification.md](verification.md) before your first gate run.** It covers what each failure means, contracts, reporting, and the fallback without Python. Run the gate on initial generation and after any structural change. After a minor tweak, re-run it on just the changed parts (`--parts`).
 
 ## Design Review
 
@@ -222,7 +230,7 @@ A **fresh-eyes peer review** by a sub-agent. It covers what the gate can't: whet
 
 **Spawn it** with the Agent tool on that model, in the foreground, since the next step needs its findings. Give it:
 
-- the `.scad` path and the OpenSCAD path;
+- the model `.py` path and the Python that has build123d (`sys.executable`);
 - the numbered acceptance criteria;
 - the printer and material;
 - the line "Read `<skill-dir>/design-review.md`, your complete brief; the gate has passed."
@@ -239,9 +247,9 @@ Don't read design-review.md yourself: it's the reviewer's brief, not yours.
 
 ## After Generation
 
-Hand off the `.scad`, the STLs (and 3MF) saved in Workflow step 7, and any renders. Never hand off only the `.scad`: slicers can't open it. Name the file to open first (the `.3mf` on a Bambu printer, otherwise the STL). Then give a short summary: what the gate verified (its PASS line), what the review changed, and the residuals only a print can confirm.
+Hand off the STLs (and 3MF) saved in Workflow step 7, the model `.py` they came from, and any renders. Never hand off only the `.py`: slicers can't open it. Name the file to open first (the `.3mf` on a Bambu printer, otherwise the STL). Then give a short summary: what the gate verified (its PASS line), what the review changed, and the residuals only a print can confirm.
 
-- **New users** (check memory for 3D-printing experience; none means new): offer help getting the model viewed, exported and printed, including installing OpenSCAD. Walk through [printing-workflow.md](printing-workflow.md) if they accept, then save a `user` memory that they've been introduced.
+- **New users** (check memory for 3D-printing experience; none means new): offer help getting the files sliced and printed. Walk through [printing-workflow.md](printing-workflow.md) if they accept, then save a `user` memory that they've been introduced.
 - **Simple part, Fable available, no final review recorded yet:** offer the Fable review ([Design Review](#design-review)).
 - **Pattern proposal:** offer once, in one sentence, never unattended, only if a real print or measured calibration (not a gate or review pass) gave numbers or a rule for a reusable joint, fit or technique that you wouldn't produce unaided, or that contradict this skill, and no pattern holds it (new evidence for one counts). Yes: [pattern-proposal.md](pattern-proposal.md).
 - **Bambu Lab printer:** the project 3MF from step 7 is the file to open in Bambu Studio or OrcaSlicer. Without Python, or if the user slices in something else, hand off the STL with the PRINT SETTINGS header for manual entry.
@@ -252,8 +260,8 @@ Hand off the `.scad`, the STLs (and 3MF) saved in Workflow step 7, and any rende
 |---|---|
 | [printer-configuration.md](printer-configuration.md) | Step 0, always |
 | [material-pla.md](material-pla.md) / [material-petg.md](material-petg.md) / [material-abs.md](material-abs.md) | Step 1, the chosen material only |
-| [openscad-reference.md](openscad-reference.md) | Before writing code: language gotchas, FDM module patterns (teardrop, chamfered shelf, EF base) |
-| [verification.md](verification.md) | Before running the gate |
+| [build123d-reference.md](build123d-reference.md) | Before writing code: build123d gotchas, FDM helpers (teardrop, chamfered shelf, EF chamfer) |
+| [verification.md](verification.md) | Before running the gate (also: rendering views) |
 | [design-review.md](design-review.md) | Never yourself: it's the review sub-agent's brief |
 | [bambu-3mf-export.md](bambu-3mf-export.md) | When making a Bambu 3MF |
 | [fdm-design-principles.md](fdm-design-principles.md) | Only for hard support-free or structural cases |

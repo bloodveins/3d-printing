@@ -11,12 +11,12 @@
     {
       "name": "3d-print-designer",
       "source": "./",
-      "description": "Designs parametric, FDM-print-optimized OpenSCAD models. Selects material, optimizes orientation, layer adhesion, and structural strength.",
+      "description": "Designs parametric, FDM-print-optimized 3D models in Python (build123d), outputs STL/3MF. Selects material, optimizes orientation, layer adhesion, and structural strength.",
       "version": "1.0.0",
       "author": {
         "name": "Wilson Waters"
       },
-      "keywords": ["3d-printing", "openscad", "fdm", "cad"],
+      "keywords": ["3d-printing", "build123d", "stl", "3mf", "fdm", "cad"],
       "category": "design"
     }
   ]

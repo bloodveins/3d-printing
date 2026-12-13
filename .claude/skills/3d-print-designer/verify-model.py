@@ -1,123 +1,49 @@
 #!/usr/bin/env python3
-"""verify-model.py: the deterministic build gate for a .scad model, in one command.
+"""verify-model.py: the deterministic build gate for a Python (build123d) model, in one command.
 
-Compiles every value of the model's `part` selector with the OpenSCAD CLI (a full render,
-so it catches what the GUI preview hides), measures each mesh, and prints one line per part.
-Exit status 0 means every part passed. Python 3.8+ standard library only.
+Runs the model file, builds every entry of its PARTS dict as exact B-rep geometry, checks
+each solid, tessellates it, measures the mesh and prints one line per part. Exit status 0
+means every part passed. Needs build123d (`pip install build123d`).
 
-  python verify-model.py model.scad --build-volume 256x256x256 [--export DIR]
-         [--parts a,b] [-D 'name=value'] [--openscad PATH] [-j 4] [--first-layer-z 0.1]
+  python verify-model.py model.py --build-volume 256x256x256 [--export DIR]
+         [--parts a,b] [-D 'name=value'] [--tolerance 0.01] [--first-layer-z 0.1]
 
-How each `part` value is judged, by its name:
-  printable (anything else)  compiles clean, one connected body, manifold (every edge shared by
-                             exactly two faces), rests on Z=0, fits the build volume
+How each part is judged, by its name:
+  printable (anything else)  builds clean, a valid B-rep, one solid and one connected mesh body,
+                             manifold (every edge shared by exactly two faces), rests on Z=0,
+                             fits the build volume
   plate_* / *_parts / *_coupons   a print layout: as printable, but several bodies are fine
-  clash_* / *interference* / fit  an interference check (an intersection() of mating parts):
-                             must render EMPTY; any solid is a collision, and faces that only
-                             touch fail too (pose resting parts fudge apart)
-  check_* / verify_* / debug_*    the author's diagnostics: must compile; may be empty
-  all / assembly* / explode* / section* / view* / preview*   a view: must compile, not measured
+  clash_* / *interference* / fit  an interference check (the `&` of mating parts in their
+                             assembled pose): must be EMPTY (no solid with volume over
+                             0.001 mm3); any solid is a collision
+  check_* / verify_* / debug_*    the author's diagnostics: must build; may be empty
+  all / assembly* / explode* / section* / view* / preview*   a view: must build, not measured
 
-"Compiles clean" means exit 0 and no ERROR/WARNING/assert/CGAL/manifold message on stderr
-(ECHO lines are ignored). OpenSCAD's "(PolySet)" note is not a failure: current builds print
-it for any bare primitive. Sloped overhang past 45 degrees and flat ceiling area are reported
-for printable parts but don't fail the gate: short ceilings bridge, and some designs accept
-supports. So is the first layer: the separate regions of each printable part's cross-section at
---first-layer-z (half the first layer), with their areas, ignoring slivers under 0.2 mm2 that no
-slicer prints. A WARN line flags an island under 1 cm2 or a largest region under 20% of the
-layer, but never fails the gate: four separate feet are fine. --export writes each
-printable/layout part as a binary STL deliverable.
+"Builds clean" means the model file runs with every module-level `assert` passing and the
+part function returns without an exception. print() output is shown once as ECHO. Sloped
+overhang past 45 degrees and flat ceiling area are reported for printable parts but don't
+fail the gate: short ceilings bridge, and some designs accept supports. So is the first layer:
+the separate regions of each printable part's cross-section at --first-layer-z (half the
+first layer), with their areas, ignoring slivers under 0.2 mm2 that no slicer prints. A WARN
+line flags an island under 1 cm2 or a largest region under 20% of the layer, but never fails
+the gate: four separate feet are fine. --export writes each passing printable/layout part as
+a binary STL deliverable, <model>-<part>.stl.
 """
 
 import argparse
-import concurrent.futures
-import glob
 import math
 import os
-import re
-import shutil
+import signal
 import struct
-import subprocess
 import sys
-import tempfile
+import time
 
-FATAL_RE = re.compile(r"^ERROR:|^WARNING:|^EXPORT-WARNING:|Assertion|CGAL error"
-                      r"|not be a valid 2-manifold|may need repair|Simple:\s*no", re.I)
-EMPTY_RE = re.compile(r"Current top level object is empty|top level geometry|No top.level", re.I)
-KINDS = [("view", r"^(all$|assembl|explod|section|cutaway|preview|view)"),
-         ("clash", r"^(fit|clash.*|.*interfer.*|.*collision.*)$"),
-         ("diag", r"^(check|verify|debug|probe)|_check$"),
-         ("layout", r"^(plate|layout|print|bed|build)|parts$|coupons$")]
-NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_-]*$")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fdm_model as fm  # noqa: E402
+
 ISLAND_MIN_CM2, ISLAND_SHARE = 1.0, 0.20  # first-layer WARN: an island this small, or largest below this share
 SLIVER_MM2 = 0.2  # a first-layer region smaller than one extrusion width squared: no slicer prints it
-
-
-def find_openscad(explicit=None):
-    for c in (explicit, os.environ.get("OPENSCAD")):
-        if c:
-            return c
-    for exe in ("openscad", "openscad-nightly"):
-        if shutil.which(exe):
-            return shutil.which(exe)
-    cands = []
-    for pat in (r"C:\Program Files\OpenSCAD*\openscad.exe", r"C:\Program Files (x86)\OpenSCAD*\openscad.exe",
-                "/Applications/OpenSCAD*.app/Contents/MacOS/OpenSCAD"):
-        cands += glob.glob(pat)
-    return max(cands, key=lambda p: re.findall(r"\d{4}\.\d\d\.\d\d", p) or ["0"]) if cands else None
-
-
-def discover_parts(src):
-    """The part selector's values, default first: `part == "x"` comparisons plus the names
-    listed in the comment on the `part = "...";` line (and comment lines right after it)."""
-    code = re.sub(r"//[^\n]*", "", src)
-    m = re.search(r'^\s*part\s*=\s*"([^"]*)"', code, re.M)
-    found = [m.group(1)] if m else []
-    for pat in (r'\bpart\s*==\s*"([^"]+)"', r'"([^"]+)"\s*==\s*part\b'):
-        found += re.findall(pat, code)
-    lines = src.splitlines()
-    for i, line in enumerate(lines):
-        c = re.match(r'^\s*part\s*=\s*"[^"]*"\s*;\s*//(.*)$', line)
-        if c:
-            text = [c.group(1)]
-            for nxt in lines[i + 1:]:
-                cm = re.match(r"^\s*//(.*)$", nxt)
-                if not cm:
-                    break
-                text.append(cm.group(1))
-            blob = " ".join(text)
-            toks = re.findall(r'"([^"]+)"', blob) or re.split(r"[|,\s]+", blob)
-            listed = [t.strip(" .;:") for t in toks if NAME_RE.match(t.strip(" .;:"))]
-            if listed and (not found or found[0] in listed):  # a list of names, not prose
-                found += listed
-            break
-    return list(dict.fromkeys(found))
-
-
-def kind_of(part):
-    for kind, pat in KINDS:
-        if part is not None and re.search(pat, part, re.I):
-            return kind
-    return "printable"
-
-
-def read_stl(path):
-    """ASCII or binary STL -> list of 9-tuples. ASCII keeps the exact coordinates, so edge
-    matching is exact; binary rounds to float32 and can fake non-manifold edges."""
-    with open(path, "rb") as f:
-        data = f.read()
-    if len(data) >= 84 and 84 + 50 * struct.unpack("<I", data[80:84])[0] == len(data):
-        n = struct.unpack("<I", data[80:84])[0]
-        return [struct.unpack_from("<12x9f", data, 84 + 50 * i) for i in range(n)]
-    tris, cur = [], []
-    for line in data.decode("ascii", "replace").splitlines():
-        s = line.split()
-        if s[:1] == ["vertex"]:
-            cur += s[1:4]
-            if len(cur) == 9:
-                tris.append(tuple(cur))
-                cur = []
-    return tris
+CLASH_MM3 = 0.001  # an intersection smaller than this is numerical noise, not a collision
 
 
 def measure(tris_text):
@@ -265,111 +191,118 @@ def write_binary_stl(tris_text, path):
             f.write(struct.pack("<12f2x", 0, 0, 0, *[float(x) for x in t]))
 
 
-def check_part(osc, scad, part, kind, bv, defines, tmp, export, timeout, layer_z):
-    tag = re.sub(r"[^A-Za-z0-9_.-]+", "_", part or "model")
-    stl = os.path.join(tmp, tag + ".stl")
-    cmd = [osc, "--export-format", "asciistl", "-o", stl] + sum((["-D", d] for d in defines), [])
-    if part is not None:
-        cmd += ["-D", 'part="%s"' % part]
+class Timeout(Exception):
+    pass
+
+
+def _alarm(seconds):
+    if hasattr(signal, "SIGALRM"):
+        def handler(*_):
+            raise Timeout()
+        signal.signal(signal.SIGALRM, handler)
+        signal.alarm(seconds)
+
+
+def check_part(ns, model_path, part, kind, bv, export, timeout, layer_z, tol):
+    tag = "".join(c if c.isalnum() or c in "_.-" else "_" for c in part)
     try:
-        p = subprocess.run(cmd + [scad], capture_output=True, text=True, timeout=timeout,
-                           cwd=os.path.dirname(scad) or ".")
-        code, err = p.returncode, p.stderr + p.stdout
-    except subprocess.TimeoutExpired:
-        return part, kind, False, "render timed out after %ss" % timeout, [], None
-    echo = [ln[5:].strip() for ln in err.splitlines() if ln.startswith("ECHO:")]
-    lines = [ln.strip() for ln in err.splitlines() if not ln.startswith("ECHO:")]
-    empty = any(EMPTY_RE.search(ln) for ln in lines) or not (os.path.exists(stl) and os.path.getsize(stl) > 84)
-    fatal = [ln for ln in lines if FATAL_RE.search(ln) and not EMPTY_RE.search(ln)]
-    if fatal or (code != 0 and not empty):
-        return part, kind, False, "; ".join(fatal[:3]) or err.strip()[-300:] or "exit %s" % code, echo, None
+        _alarm(timeout)
+        shape, echo = fm.build_part(ns, part)
+    except Timeout:
+        return part, kind, False, "build timed out after %ss" % timeout, [], None
+    except fm.ModelError as e:
+        return part, kind, False, str(e), [], None
+    finally:
+        if hasattr(signal, "SIGALRM"):
+            signal.alarm(0)
+    vol = fm.solids_volume(shape)
     if kind == "clash":
-        if empty:
+        if shape is None or vol < CLASH_MM3:
             return part, kind, True, "empty (no collision)", echo, None
-        m = measure(read_stl(stl))
-        if m["volume"] < 0.01 or min(m["size"]) < 0.001:
-            return part, kind, False, ("faces touch (a zero-thickness intersection): pose parts that "
-                                       "rest on each other fudge apart in the clash part, so empty "
-                                       "proves there is no overlap"), echo, None
-        return part, kind, False, "COLLISION: %.2f mm3 of overlap, %.1f x %.1f x %.1f mm" % (
-            m["volume"], *m["size"]), echo, None
-    if empty:
-        return part, kind, kind == "diag", "renders empty", echo, None
+        bb = shape.bounding_box()
+        return part, kind, False, "COLLISION: %.3f mm3 of overlap, %.2f x %.2f x %.2f mm at (%.1f, %.1f, %.1f)" % (
+            vol, bb.size.X, bb.size.Y, bb.size.Z, bb.min.X, bb.min.Y, bb.min.Z), echo, None
+    if shape is None:
+        return part, kind, kind == "diag", "builds empty", echo, None
     if kind == "view":
-        return part, kind, True, "compiles", echo, None
-    tris = read_stl(stl)
-    m = measure(tris)
-    sx, sy, sz = m["size"]
+        return part, kind, True, "builds (%d solid%s)" % (len(shape.solids()), "" if len(shape.solids()) == 1 else "s"), echo, None
     probs = []
-    if kind in ("printable", "diag") and m["bodies"] > 1:
-        probs.append("%d separate bodies (a printed part must be one piece; name a multi-part "
-                     "layout plate_* or *_parts)" % m["bodies"])
+    if not shape.is_valid:
+        probs.append("invalid B-rep (a boolean or fillet failed: check coincident faces and fillet radii)")
+    nsol = len(shape.solids())
+    verts, tris = fm.tessellate(shape, tol)
+    if not tris:
+        return part, kind, False, "tessellates to no triangles", echo, None
+    text = fm.tris_as_text(verts, tris)
+    m = measure(text)
+    sx, sy, sz = m["size"]
+    if kind in ("printable", "diag") and (m["bodies"] > 1 or nsol > 1):
+        probs.append("%d separate bodies (a printed part must be one piece: fuse with +, or name a "
+                     "multi-part layout plate_* or *_parts)" % max(m["bodies"], nsol))
     if m["bad_edges"]:
-        probs.append("%d non-manifold edges (solids touch on an edge: overlap them)" % m["bad_edges"])
+        probs.append("%d non-manifold edges (solids touch on an edge or corner: overlap them)" % m["bad_edges"])
     if kind != "diag" and abs(m["zmin"]) > 0.05:
         probs.append("not on the plate: lowest point at Z=%.2f" % m["zmin"])
     if kind != "diag" and bv and not (sz <= bv[2] + 0.01 and max(sx, sy) <= max(bv[:2]) + 0.01
                                       and min(sx, sy) <= min(bv[:2]) + 0.01):
         probs.append("exceeds the %gx%gx%g build volume" % tuple(bv))
-    info = "%.1f x %.1f x %.1f mm, %d bod%s, %.0f mm3" % (sx, sy, sz, m["bodies"],
-                                                         "y" if m["bodies"] == 1 else "ies", m["volume"])
+    info = "%.2f x %.2f x %.2f mm, %d bod%s, %.0f mm3" % (sx, sy, sz, m["bodies"],
+                                                          "y" if m["bodies"] == 1 else "ies", vol)
     if kind != "diag":
         info += ", overhang>45deg %.0f mm2, flat ceilings %.0f mm2" % (m["overhang"], m["ceiling"])
     warn = None
     if kind == "printable" and abs(m["zmin"]) <= 0.05:
-        info, warn = report_first_layer(first_layer(tris, m["zmin"] + layer_z), layer_z, info)
+        info, warn = report_first_layer(first_layer(text, m["zmin"] + layer_z), layer_z, info)
     if export and kind in ("printable", "layout") and not probs:
         os.makedirs(export, exist_ok=True)
-        stem = os.path.splitext(os.path.basename(scad))[0]
-        out = os.path.join(export, stem + ("-" + tag if part is not None else "") + ".stl")
-        write_binary_stl(tris, out)
-        info += " -> " + os.path.relpath(out)
+        stem = os.path.splitext(os.path.basename(model_path))[0]
+        out = os.path.join(export, "%s-%s.stl" % (stem, tag))
+        write_binary_stl(text, out)
+        info += " -> " + out
     return part, kind, not probs, "; ".join(probs + [info]), echo, warn
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("scad")
+    ap.add_argument("model", help="the model's .py file")
     ap.add_argument("--build-volume", help="WxDxH in mm, e.g. 256x256x256")
-    ap.add_argument("--parts", help="comma-separated part values (default: all discovered)")
+    ap.add_argument("--parts", help="comma-separated part names (default: every PARTS entry)")
     ap.add_argument("--export", metavar="DIR", help="write passing printable parts as binary STL here")
-    ap.add_argument("-D", dest="defines", action="append", default=[], help="extra OpenSCAD -D (repeatable)")
-    ap.add_argument("--openscad", help="OpenSCAD executable (default: $OPENSCAD, PATH, install dirs)")
-    ap.add_argument("-j", type=int, default=min(4, os.cpu_count() or 2), help="parallel renders")
-    ap.add_argument("--timeout", type=int, default=900, help="seconds per part")
+    ap.add_argument("-D", dest="defines", action="append", default=[],
+                    help="override a top-level parameter, name=value (repeatable)")
+    ap.add_argument("--timeout", type=int, default=900, help="seconds per part (POSIX only)")
+    ap.add_argument("--tolerance", type=float, default=0.01, metavar="MM",
+                    help="tessellation chord tolerance for the measured and exported mesh (default 0.01)")
     ap.add_argument("--first-layer-z", type=float, default=0.1, metavar="MM",
                     help="slice height for the first-layer island report: half the first layer (default 0.1)")
     a = ap.parse_args()
-    osc = find_openscad(a.openscad)
-    if not osc:
-        sys.exit("OpenSCAD not found: install it (the nightly is best) or pass --openscad PATH")
-    scad = os.path.abspath(a.scad)
-    with open(scad, encoding="utf-8", errors="replace") as f:
-        parts = [p.strip() for p in a.parts.split(",")] if a.parts else discover_parts(f.read())
-    parts = parts or [None]
-    bv = [float(x) for x in a.build_volume.lower().split("x")] if a.build_volume else None
-    ver = subprocess.run([osc, "--version"], capture_output=True, text=True)
-    print("OpenSCAD: %s (%s)" % ((ver.stderr or ver.stdout).strip().split("\n")[-1], osc))
-    tmp = tempfile.mkdtemp(prefix="verify_")
+    fm.require_build123d()
+    print("Engine: " + fm.versions())
+    t0 = time.time()
     try:
-        with concurrent.futures.ThreadPoolExecutor(max(1, a.j)) as ex:
-            res = list(ex.map(lambda p: check_part(osc, scad, p, kind_of(p), bv, a.defines, tmp,
-                                                   a.export, a.timeout, a.first_layer_z), parts))
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-    echoes = list(dict.fromkeys(e for r in res for e in r[4]))
+        ns, echo0 = fm.load_model(a.model, a.defines)
+    except fm.ModelError as e:
+        print("FAIL  (model)  %s" % e)
+        print("GATE: FAIL (the model file does not run)")
+        sys.exit(1)
+    parts = [p.strip() for p in a.parts.split(",")] if a.parts else list(ns["PARTS"])
+    bv = [float(x) for x in a.build_volume.lower().split("x")] if a.build_volume else None
+    res = [check_part(ns, a.model, p, fm.kind_of(p), bv, a.export, a.timeout, a.first_layer_z, a.tolerance)
+           for p in parts]
+    echoes = list(dict.fromkeys(echo0 + [e for r in res for e in r[4]]))
     if echoes:
         print("ECHO (%d unique):" % len(echoes))
         for e in echoes[:40]:
             print("  " + e[:200])
     w = max(len(str(r[0])) for r in res)
     for part, kind, ok, msg, _, _ in res:
-        print("%s  %-*s  %-9s  %s" % ("PASS" if ok else "FAIL", w, part or "(no selector)", kind, msg))
+        print("%s  %-*s  %-9s  %s" % ("PASS" if ok else "FAIL", w, part, kind, msg))
     for part, kind, _, _, _, warn in res:
         if warn:
-            print("WARN  %-*s  %-9s  %s" % (w, part or "(no selector)", kind, warn))
+            print("WARN  %-*s  %-9s  %s" % (w, part, kind, warn))
     bad = [r for r in res if not r[2]]
-    print("GATE: %s (%d of %d parts pass)" % ("PASS" if not bad else "FAIL", len(res) - len(bad), len(res)))
+    print("GATE: %s (%d of %d parts pass, %.1fs)" % ("PASS" if not bad else "FAIL", len(res) - len(bad),
+                                                     len(res), time.time() - t0))
     sys.exit(1 if bad else 0)
 
 

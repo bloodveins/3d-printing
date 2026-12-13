@@ -10,7 +10,7 @@ Otherwise draft an issue for the repo owner, who writes the pattern. Fields, by 
 - `numbers`: what worked or failed, with units
 - `setup`: printer, nozzle, material and brand, key slicer settings
 - `result`: the outcome and how it was judged (fit test, load, calipers)
-- `scad`: the module or excerpt
+- `code`: the build123d function or excerpt
 - `date`: when it was printed. Photos are optional.
 
 1. **Show the draft; post only once the user approves.** The issue is public: remove names, emails, addresses and local paths.

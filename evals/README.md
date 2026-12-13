@@ -1,5 +1,10 @@
 # Evaluating the 3d-print-designer skill
 
+> **Pending port.** The skill now designs in Python (build123d) and gates models with
+> `.claude/skills/3d-print-designer/verify-model.py model.py`. The agent-level harness below
+> (`run.py`, `scadcheck.py`, the graders and fixtures) still measures OpenSCAD `.scad` output,
+> so its A/B numbers don't apply to the Python skill until it is ported. `footprint.py` works as before.
+
 The goal: make the skill cheaper to run **without making the designs worse**,
 and be able to show both halves of that claim. Every number here is measured
 by tools in this folder from the files and transcripts a run leaves behind,

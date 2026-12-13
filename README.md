@@ -2,8 +2,9 @@
 
 **One shot from Prompt-to-Print.**
 
-Describe the part you want in a sentence. Get back an OpenSCAD model, rendered images, stl file and
-a 3mf file ready to open and hit print.
+Describe the part you want in a sentence. Claude designs it right in the session as a
+parametric Python model (exact B-rep CAD with [build123d](https://build123d.readthedocs.io/)), builds and
+checks it, and gives you rendered images, an STL and a 3MF ready to open and hit print. No OpenSCAD needed.
 
 ## Try it
 
@@ -49,8 +50,11 @@ Other examples:
    actually run, and applies the design rules for that material.
 4. **It designs for your printer** — support-free by default, oriented so loads
    run along the layer plane, with the tolerances your machine can hold.
-5. **You get printable files** — the scad source, rendered images, and a stl mesh
-   ready to slice. Bambu Lab machines get the full treatment for now: a Bambu
+5. **It builds and checks the model itself** — the Python model runs in the
+   session, and a deterministic gate proves every part is one manifold solid,
+   sits on the plate, fits your printer and meets its asserted dimensions.
+6. **You get printable files** — STL meshes ready to slice, rendered images, and
+   the parametric `.py` source. Bambu Lab machines get the full treatment for now: a Bambu
    Studio project `.3mf` with layer height, walls, infill and supports already
    applied, so you open it and hit Print. Other printers get an STL plus a
    print-settings header to paste into your slicer; more printer-specific
@@ -60,11 +64,11 @@ Other examples:
 
 | Skill | Description | Frameworks |
 |-------|-------------|------------|
-| [3d-print-designer](#3d-print-designer) | Designs parametric, FDM-optimized OpenSCAD models with material selection, print orientation, and structural optimization | Claude Code, Claude Desktop, Cursor, Windsurf, Copilot, Cline |
+| [3d-print-designer](#3d-print-designer) | Designs parametric, FDM-optimized models in Python (build123d) and outputs STL/3MF, with material selection, print orientation, and structural optimization | Claude Code, Claude Desktop, Cursor, Windsurf, Copilot, Cline |
 
 ## 3d-print-designer
 
-An AI skill that designs and generates parametric OpenSCAD (.scad) models optimized for FDM printing. It handles:
+An AI skill that designs parametric models for FDM printing as Python (build123d) files, then builds, verifies and exports them itself. It handles:
 
 - **Printer configuration** — auto-detects specs from 20+ known printer models
 - **Material selection** — PLA, PETG, ABS with material-specific design rules
@@ -72,9 +76,14 @@ An AI skill that designs and generates parametric OpenSCAD (.scad) models optimi
 - **Structural optimization** — wall thickness, infill, ribs, layer adhesion
 - **Mechanical features** — gears, snap-fits, living hinges, and print-proven fastener rules (heat-set inserts, captive nuts, self-tap holes)
 - **Design review** — 45-item checklist covering geometry, printability, and assembly
+- **Build gate** — every part built as exact B-rep, checked for one manifold body, plate contact, build volume and interference
 - **Print-ready export** — STL/3MF, plus settings-baked-in Bambu Studio project files
 
 ### Install
+
+The skill runs its models with Python and build123d: `python -m pip install build123d`
+(Python 3.10-3.13). In a cloud or sandboxed session the skill installs it itself; the
+sandbox needs pip access to PyPI.
 
 Pick the section that matches the app you run Claude in. Claude Code installs the skill as a **plugin**; the Claude **Desktop and web chat apps** install it from a **ZIP** instead — they don't use Claude Code plugins.
 
@@ -156,12 +165,12 @@ with your slicer defaults; a project 3MF carries the configuration with it, so
 layer height, wall count, infill, infill pattern and supports come back exactly
 as the model was designed for.
 
-It's built by the bundled `make-bambu-3mf.py` (Python 3.8+, standard library
-only — no pip installs) and binds your own installed Bambu system presets by
+It's built by the bundled `make-bambu-3mf.py` (straight from the model with
+build123d, or from any STL with the standard library alone) and binds your own installed Bambu system presets by
 name, so you don't get the "customized preset" G-code warning. Filament stays
 your choice unless you ask for it to be baked in too. It works without Bambu
 Studio installed (it carries the identity of every official Bambu printer
-preset), and it checks each file it writes by re-importing it through lib3mf.
+preset), and it checks each file it writes by reading it back through lib3mf.
 
 This is Bambu Studio / OrcaSlicer specific — PrusaSlicer, Cura and others don't
 read the settings-in-3MF format, so for those the skill hands off an STL plus a
@@ -171,8 +180,9 @@ More example prompts are at the [top of this README](#try-it).
 
 ## 3D Models
 
-Parametric OpenSCAD models in the [3d-models/](3d-models/) directory — each one
-designed from a prompt with this skill.
+Models in the [3d-models/](3d-models/) directory — each one designed from a
+prompt with this skill. Models designed before the switch to Python are OpenSCAD
+(`.scad`) files; the skill ports one to a build123d `.py` when you ask to change it.
 
 ## Adding a pattern
 
@@ -182,7 +192,7 @@ To turn an issue into a pattern:
 
 1. **Check the bar.** It's a reusable interface or technique; a real print result or a measurement backs it; it gives numbers or a rule a capable model wouldn't produce unaided, or contradicts the skill; and no pattern covers it yet. Evidence for an existing pattern is a new row in that pattern's Evidence table.
 2. **Write the file** from the template below, in the skill directory itself: `build-adapters.py` and `footprint.py` don't look in subfolders. Aim for about 1-1.5k tokens.
-3. **Gate the modules.** Make each module a `part` in a scratch `.scad`, with a `clash_*` part for any mating pair, and run `verify-model.py` on it.
+3. **Gate the functions.** Make each function a `PARTS` entry in a scratch model `.py`, with a `clash_*` part for any mating pair, and run `verify-model.py` on it.
 4. **Wire it in.** Add one line to the Patterns list in `SKILL.md` (the trigger and the file) and a profile to `evals/footprint-profiles.json`. Move any overlapping text out of the other reference files, so each fact is stated once.
 5. **Measure it.** Run `python evals/bench/footprint.py`, then an A/B with `evals/bench/run.py` on a case that needs the pattern (see [`evals/README.md`](evals/README.md)). Commit the footprint baseline (`--update`) and `evals/history/` with the change.
 
@@ -203,8 +213,8 @@ To turn an issue into a pattern:
 <Status is **proven**, **failed** or **designed, not printed**. Anything not measured here, such as values
 from published tables, is **typical**. Source is a `3d-models/` folder or an issue link.>
 
-## Modules
-<OpenSCAD modules that pass the gate, with the asserts or test coupon that check them>
+## Functions
+<build123d functions that pass the gate, with the asserts or test coupon that check them>
 ```
 
 ## Building Skill Artifacts

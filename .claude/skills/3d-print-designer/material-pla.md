@@ -1,4 +1,4 @@
-# PLA Material Reference for OpenSCAD Design
+# PLA Material Reference
 
 **Print settings (for the header):** nozzle 200-210C (215-225 for maximum Z-strength), bed 50-60C, fan 100% (off for the first layer), no enclosure. Layers 0.16-0.20mm; above 0.28mm Z-strength drops, so not for structural parts.
 

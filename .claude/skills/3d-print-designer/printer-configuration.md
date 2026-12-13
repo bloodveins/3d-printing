@@ -13,6 +13,8 @@ All use 1.75mm filament and have auto bed leveling, except the Ender 3 / Pro / V
 | Printer | Build X×Y×Z mm | Stock nozzle (others) | Hotend / bed max °C | Enclosure | Extruder | Multi-material | Notes |
 |---|---|---|---|---|---|---|---|
 | Bambu X1 Carbon / X1C | 256×256×256 | 0.4 hardened (0.2, 0.6, 0.8) | 300 / 120 | Yes, passive ~50°C | DD | AMS, up to 16 | Hardened nozzle takes CF/abrasives; the best Bambu for engineering materials (ABS, ASA, PA, PC) |
+| Bambu H2D / H2D Pro | 350×320×325 (one nozzle 325×320; both nozzles 300×320) | 2× 0.4 hardened (0.2, 0.6, 0.8) | 350 / 120 | Yes, active chamber heating to ~65°C | DD, dual nozzle | AMS 2 Pro / AMS HT | Big parts on one nozzle; two materials with little purge (e.g. PETG + a support-interface material); all engineering materials |
+| Bambu P2S | 256×256×256 | 0.4 hardened (0.2, 0.6, 0.8) | 300 / 110 | Yes, passive with air-circulation switching | DD | AMS, up to 16 | P1S successor; ABS/ASA OK; check `bed_exclude_area` in its profile before full-bed parts |
 | Bambu P1S | 256×256×256 | 0.4 stainless (0.2, 0.6, 0.8) | 300 / 100 | Yes, passive ~45-50°C | DD | AMS, up to 16 | Enclosure enables ABS/ASA; the 100°C bed limits PC; PA with caution |
 | Bambu P1P | 256×256×256 | 0.4 stainless (0.2, 0.6, 0.8) | 300 / 100 | No | DD | AMS, up to 16 | PLA, PETG, TPU; no ABS/ASA |
 | Bambu A1 | 256×256×256 | 0.4 stainless (0.2, 0.6, 0.8) | 300 / 100 | No, bed-slinger | DD | AMS Lite, 4 | PLA, PETG, TPU; tall prints wobble |

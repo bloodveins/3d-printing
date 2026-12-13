@@ -1,8 +1,8 @@
 # Design Review — fresh-eyes peer review of a generated model
 
-**Loading**: the reviewer sub-agent's complete brief. The author spawns the Design Review as a sub-agent and points it here. This file stands alone: to do the job you need only this file, the `.scad` path, the numbered acceptance criteria, the printer and material, and the OpenSCAD path. Don't invoke the 3d-print-designer skill or read its other files, except a pattern file this checklist names.
+**Loading**: the reviewer sub-agent's complete brief. The author spawns the Design Review as a sub-agent and points it here. This file stands alone: to do the job you need only this file, the model `.py` path, the numbered acceptance criteria, the printer and material, and the Python that has build123d. Don't invoke the 3d-print-designer skill or read its other files, except a pattern file this checklist names.
 
-**Budget:** one pass, about 6-8 renders and 25 tool calls, then return. Incomplete findings returned on time beat a complete list that never arrives, so stop and report if you're running long. The author has already run the build gate: every part compiles, is one manifold body, sits on the plate and fits the printer, and every `clash_*` part is empty. Don't repeat that.
+**Budget:** one pass, about 6-8 renders and 25 tool calls, then return. Incomplete findings returned on time beat a complete list that never arrives, so stop and report if you're running long. The author has already run the build gate: every part builds, is a valid one-body manifold solid, sits on the plate and fits the printer, and every `clash_*` part is empty. Don't repeat that.
 
 The Design Review covers what a deterministic gate cannot: **visual inspection** of the geometry (does it actually look right?), whether the mechanism/approach makes sense, the qualitative acceptance criteria, and compliance with the skill's FDM rules. It is peer critique, not the author marking its own homework: you render your own views and judge them. The gate's measurements (see [verification.md](verification.md)) are settled, and your job is everything they can't see.
 
@@ -10,9 +10,8 @@ You are multimodal: render the images and actually look at them. Static review o
 
 ## How to perform a Full Review
 
-1. **Read the `.scad` file.** Review the actual code, not a memory of it. For a long file, read the header, parameters and modules that matter, not every line.
+1. **Read the model `.py` file.** Review the actual code, not a memory of it. For a long file, read the header, parameters and functions that matter, not every line.
 2. **Render the views you need and look at them** (commands in [Rendering the views](#rendering-the-views) below). At minimum:
-   - **ThrownTogether** — any pink/purple = winding/manifold tell.
    - **An ortho/iso set** — proportion, overall shape, feature presence and counts.
    - **A section/cutaway** — internal features: do bores go all the way through? wall thickness? thread engagement? fit/interference between mating parts?
 3. **Confirm the qualitative acceptance criteria** — the ones needing an eyeball rather than a measurement (correct shape, sensible mechanism, looks like what the user asked for).
@@ -21,52 +20,37 @@ You are multimodal: render the images and actually look at them. Static review o
 
 ## Rendering the views
 
-You render these yourself, then judge them. Image pixels are not a measurement: dimensions come from the gate. Use the OpenSCAD path from your brief as `$OSCAD`, quoted, since it may contain spaces. Without one, try `command -v openscad`, then `C:\Program Files\OpenSCAD*` or `/Applications/OpenSCAD*.app`, and prefer the newest build. 768px images are enough to judge geometry and cost about half as many tokens as 1024px.
-
-The `--camera` gimbal form is `transx,transy,transz,rotx,roty,rotz,dist`; with `--viewall` the distance auto-fits, so only the rotation triple matters.
+You render these yourself, then judge them. Image pixels are not a measurement: dimensions come from the gate. Use the Python from your brief as `$PY`, quoted. The renderer sits next to this file (`<skill-dir>/render-views.py`). 768px images are enough to judge geometry.
 
 ```sh
-# ThrownTogether: back/CCW faces render pink, reversed faces purple (winding/manifold tells)
-"$OSCAD" --preview=throwntogether --viewall --autocenter --imgsize=768,768 --camera=0,0,0,55,0,25,0 -o tt.png model.scad
-
-# Orthographic front / top / right + an isometric (ortho keeps proportion true)
-V="--render --projection=ortho --viewall --autocenter --imgsize=768,768"
-"$OSCAD" $V --camera=0,0,0,0,0,0,0   -o top.png   model.scad
-"$OSCAD" $V --camera=0,0,0,90,0,0,0  -o front.png model.scad
-"$OSCAD" $V --camera=0,0,0,90,0,90,0 -o right.png model.scad
-"$OSCAD" $V --camera=0,0,0,55,0,25,0 -o iso.png   model.scad
+R="<skill-dir>/render-views.py"
+# Orthographic iso / front / top / right, one shared px-per-mm scale (printed)
+"$PY" "$R" model.py --part base --views iso,front,top,right --out "$TMP"
+# Section: cut at a plane, keep the far half, look at the cut. Cut faces are red.
+"$PY" "$R" model.py --part base --views section --section y=0 --out "$TMP"
+# The first layer, from below
+"$PY" "$R" model.py --part base --views bottom --out "$TMP"
 ```
 
-Section/cutaway is the only way to *see* internal features (bores, wall thickness, thread engagement, mating clearance). Drive it with `-D`:
-
-```openscad
-section = 0;  // 0 = whole, 1 = cut at the Y=0 plane
-if (section == 0) model();
-else difference() { model(); translate([0,-500,-1]) cube(1000); }
-```
-```sh
-"$OSCAD" --render --viewall --imgsize=768,768 -D section=1 --camera=0,0,0,90,0,0,0 -o section.png model.scad
-```
-
-For assemblies, also render an **assembled** view, an **exploded** view (`-D explode=20`), and give each part a distinct `color()` so fit/interference is visible. A `%cube(10);` reference cube adds a known scale bar. Write all png/log artifacts to a scratch/temp dir, not the model folder, and clean them up — keep only images you intend to ship.
+Section/cutaway is the only way to *see* internal features (bores, wall thickness, thread engagement, mating clearance): use `x=`, `y=` or `z=` through the feature. For assemblies, render the `all`/`assembly` view: each solid gets its own colour, so fit and interference are visible, and a section of it shows mating clearances. An exploded view needs an `explode*` part in the model; if there isn't one and you need it, say so in the findings. Darker faces in a render are back faces: inside-out geometry. Write all png artifacts to a scratch/temp dir, not the model folder, and clean them up.
 
 ## Full Review Checklist
 
 **File Structure & Headers:**
 - [ ] `DESCRIPTION` block with all 6 sections (what it is, physical context, design decisions, terminology map, common modifications, overall dimensions)
 - [ ] `PRINT SETTINGS` block with all 7 fields (material, layer height, walls/perimeters, infill, supports, orientation, notes)
-- [ ] `PARAMETERS` section at top with printer settings (nozzle_diameter, layer_height)
-- [ ] `DERIVED CONSTANTS` section (extrusion_width, wall_thickness, fudge, tolerance, ef_chamfer, $fn)
-- [ ] `MODULES` section — one module per logical part/feature
-- [ ] `ASSEMBLY / RENDER` final call at bottom
+- [ ] `PARAMETERS` section at top with printer settings (nozzle_diameter, layer_height), one parameter per line
+- [ ] `DERIVED CONSTANTS` section (extrusion_width, wall_thickness, fudge, tolerance, ef_chamfer)
+- [ ] One function per logical part/feature
+- [ ] `PARTS` dict at the bottom naming every printed part, view and clash check
 
 **Critical Rules:**
 - [ ] Material-aware: wall thickness, tolerances, and features match the selected material reference
-- [ ] Print orientation: Z=0 is build plate; model is in print orientation; preview matches the print
+- [ ] Print orientation: Z=0 is build plate; every printed part is modelled as printed
 - [ ] Primary loads in XY plane (along layers, not across layer boundaries)
 - [ ] Parameters at top: every user-adjustable dimension is a named variable with a comment — no magic numbers
 - [ ] Nozzle-aware walls: all wall thicknesses are integer multiples of extrusion_width (nozzle × 1.125)
-- [ ] Fudge factor, **checked cutter by cutter**: for each `difference()`, compare every cutter's start and end coordinates with the faces it passes through. A cutter that ends exactly on a face (starts at `0`, or has a length equal to the wall) is a coincident face, even if the file defines `fudge`. Unused `fudge` is a tell.
+- [ ] Fudge factor, **checked cutter by cutter**: for each `-` cut, compare every cutter's start and end coordinates with the faces it passes through. A cutter that ends exactly on a face (starts at `0`, or has a length equal to the wall) is a coincident face, even if the file defines `fudge`. Unused `fudge` is a tell.
 - [ ] Bottom chamfers (45°), top fillets; no sharp internal corners (min 1mm fillet for stress)
 - [ ] Elephant foot compensation, **checked in the code**: find where `ef_chamfer` (or equivalent) is applied to the plate-contact outline. A parameter that is defined but never used is a FAIL.
 - [ ] Holes oversized 0.2–0.3mm above nominal
@@ -81,17 +65,18 @@ For assemblies, also render an **assembled** view, an **exploded** view (`-D exp
 - [ ] Short spans use bridging (< material bridge limit), not overhangs
 - [ ] If supports ARE needed: documented where and why in PRINT SETTINGS, contact area minimised
 
-**OpenSCAD Correctness:**
+**build123d Correctness:**
 - [ ] Boolean cuts extend beyond surfaces on all exit faces
 - [ ] No coincident faces between boolean operands
-- [ ] `$fn` uses conditional (`$preview ? 32 : 64` or similar)
+- [ ] Primitives use `align` deliberately (the default centres them in Z too)
+- [ ] Edges for fillets and chamfers are selected by position or axis, not by list index
 - [ ] Through-holes extend with `-fudge` on entry and `+fudge` on exit
 
 **Assembly (if multi-part):**
-- [ ] Each part is a separate module
+- [ ] Each part is a separate function
 - [ ] Material-appropriate tolerance parameter defined
-- [ ] `assembly()` module shows parts in assembled positions
-- [ ] `part` parameter allows individual part rendering
+- [ ] `assembly()` shows parts in assembled positions
+- [ ] `PARTS` lists each printed part on its own
 - [ ] Print orientation documented for EACH part separately
 
 **Mechanisms (if anything moves, flexes or latches):**
@@ -100,10 +85,10 @@ For assemblies, also render an **assembled** view, an **exploded** view (`-D exp
 - [ ] End stops exist, and the travel described in comments matches the geometry (clash parts or asserts at each end of travel)
 - [ ] Springs and flexures are free along their whole bending length (not fused to a neighbour), and their force beats friction and ramp angles. A ramp self-locks when steeper than about 90° − 2·atan(μ)
 - [ ] No moving part sweeps through another part's volume anywhere along its travel
-- [ ] Functional claims in comments are backed by an `assert()`, or are flagged as unverified
+- [ ] Functional claims in comments are backed by an `assert`, or are flagged as unverified
 
 **Visual / shape correctness (render and inspect — this is the review's core job):**
-- [ ] ThrownTogether shows no pink/purple faces (no winding/manifold tells)
+- [ ] No darker (back-facing) patches in the renders
 - [ ] Geometry matches intent — correct overall shape, proportions, and feature counts (holes, ribs, slots, teeth)
 - [ ] Section/cutaway confirms internal features: bores go all the way through, walls aren't paper-thin, threads/mechanisms engage
 - [ ] Multi-part: assembled view shows correct fit — no interference, no excessive gap at mating interfaces

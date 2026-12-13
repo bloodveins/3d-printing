@@ -1,4 +1,4 @@
-# PETG Material Reference for OpenSCAD Design
+# PETG Material Reference
 
 **Print settings (for the header):** nozzle 240C for the best layer bond (230-235 for detail and overhangs, +5 on the first layer), bed 70-85C, fan 30-40% (0% on the first layer, 80-100% on bridges), no enclosure needed. Hygroscopic: dry at 60-65C for 4-6h before critical prints.
 

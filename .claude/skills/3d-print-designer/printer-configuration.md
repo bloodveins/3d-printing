@@ -65,20 +65,20 @@ Cross-reference the user's printer capabilities with the requested material:
 
 ## Step 3: Apply Specs to Design Parameters
 
-Printer specs flow into the `// Printer settings` block in every generated .scad file:
+Printer specs flow into the `# Printer settings` block in every model file:
 
-```openscad
-// === PRINTER ===
-// Printer: Bambu Lab P1S (or "Custom / Unknown")
-// Build Volume: 256 x 256 x 256 mm
+```python
+# === PRINTER ===
+# Printer: Bambu Lab P1S (or "Custom / Unknown")
+# Build Volume: 256 x 256 x 256 mm
 
-// === PARAMETERS ===
-// Printer settings
-nozzle_diameter = 0.4;
-layer_height = 0.2;
-build_x = 256;
-build_y = 256;
-build_z = 256;
+# === PARAMETERS ===
+# Printer settings
+nozzle_diameter = 0.4
+layer_height = 0.2
+build_x = 256
+build_y = 256
+build_z = 256
 ```
 
 ### How each spec drives design decisions:

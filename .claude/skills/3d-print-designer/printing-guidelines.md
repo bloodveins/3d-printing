@@ -1,4 +1,4 @@
-# 3D Printing Guidelines for OpenSCAD
+# 3D Printing Guidelines
 
 General FDM printing guidelines applicable across all materials. For material-specific rules, see [material-pla.md](material-pla.md) and [material-petg.md](material-petg.md).
 
@@ -25,10 +25,10 @@ Design walls as integer multiples of extrusion width (~1.125x nozzle diameter). 
 | Loose fit | 0.5-1.0mm | Parts that need to move freely |
 
 Apply tolerance by **adding to holes, subtracting from pegs**:
-```openscad
-tolerance = 0.2;
-cylinder(d = peg_diameter + tolerance);  // Hole
-cylinder(d = peg_diameter - tolerance);  // Peg
+```python
+tolerance = 0.2
+hole = Cylinder((peg_diameter + tolerance) / 2, h, align=BASE)  # cut with -
+peg = Cylinder((peg_diameter - tolerance) / 2, h, align=BASE)
 ```
 
 **Holes print undersized**, typically by 0.1-0.3mm: the hole compensation in SKILL.md Rule 8. To measure it, print a ladder coupon: a bar with one hole per candidate `c` from 0.18 to 0.42 in 0.04 steps, each `rod + c - 0.08` across and labelled with `c`, in the job's material. Push the real rod or pin into each. The smallest hole it enters with a firm push and can't turn in gives `c`. Put it in the model header and in memory.

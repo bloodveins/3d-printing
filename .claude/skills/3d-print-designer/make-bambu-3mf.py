@@ -4,7 +4,7 @@ make-bambu-3mf.py — assemble a Bambu Studio *project* .3mf with print settings
 
 WHY THIS EXISTS
 ---------------
-OpenSCAD (and every mesh exporter) writes geometry-only files: an STL, or a bare
+Every mesh exporter (build123d, CAD tools) writes geometry-only files: an STL, or a bare
 3MF whose ZIP contains just [Content_Types].xml, _rels/.rels and 3D/3dmodel.model.
 Opening one in Bambu Studio drops it onto the plate with *default* settings, so the
 user still has to dial in layer height / walls / infill / supports / material by hand.
@@ -12,7 +12,7 @@ user still has to dial in layer height / walls / infill / supports / material by
 A Bambu Studio project 3MF additionally stores the entire slicer configuration inside
 the same ZIP — chiefly Metadata/project_settings.config, a flat JSON of ~500 keys.
 When Bambu opens such a file it restores those settings automatically. This tool takes
-an OpenSCAD-rendered mesh plus a chosen printer/process/filament and emits exactly that:
+a model part's mesh (built from the Python model) plus a chosen printer/process/filament and emits exactly that:
 a project 3MF that opens in Bambu Studio with the print settings already applied.
 
 HOW THE SETTINGS ARE SOURCED (official presets, bound by name)
@@ -40,36 +40,31 @@ binds the same named presets when it is opened on a machine that has Bambu Studi
 --base-3mf reuses an existing project's (full) config as the baseline instead.
 
 The output is checked before the tool exits: the package structure always, and a round
-trip through OpenSCAD's import() (lib3mf, the library slicers use) whenever OpenSCAD is
-found. A failed check exits non-zero.
+trip through lib3mf (the reference 3MF library slicers use; it ships with build123d)
+whenever it is importable. A failed check exits non-zero.
 
 USAGE
 -----
-  python make-bambu-3mf.py --scad model.scad --printer P1S \
+  python make-bambu-3mf.py --model model.py --part clip --printer P1S \
       --layer-height 0.2 --walls 4 --infill 20 --infill-pattern gyroid --supports off \
       --out model.3mf
 
   # --printer takes a short name (X1C, P1S, "A1 mini", "H2D 0.6") or the full preset name.
   # --process defaults to that printer's own 0.20mm preset; layer height is an override.
-  # --openscad is found on PATH / in the usual install folders when omitted.
-  # Mesh instead of .scad (skip OpenSCAD): --mesh model.3mf  or  --mesh model.stl
+  # Mesh instead of a model part: --mesh model.3mf  or  --mesh model.stl
   # Reuse an existing project's settings as baseline: --base-3mf existing.3mf
   # Arbitrary extra override: --set brim_type=outer_only --set sparse_infill_density=15%
 
-The tool is intentionally dependency-free (Python 3.8+ stdlib only).
+--mesh needs only the Python 3.8+ standard library; --model needs build123d.
 """
 
 import argparse
-import glob
 import json
 import os
 import random
 import re
-import shutil
 import struct
-import subprocess
 import sys
-import tempfile
 import uuid
 import zipfile
 from pathlib import Path
@@ -106,6 +101,27 @@ def drop_degenerate(tris):
     package for one such triangle ("Invalid Model Coordinate Indices"). They have no area, so
     dropping them leaves the surface unchanged."""
     return [t for t in tris if t[0] != t[1] and t[1] != t[2] and t[0] != t[2]]
+
+
+def build_model_mesh(model, part, defines, tol):
+    """Build one part of a Python (build123d) model; return (verts, tris, part name)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import fdm_model as fm
+    fm.require_build123d()
+    try:
+        ns, _ = fm.load_model(model, defines)
+        if part is None:
+            printable = [p for p in ns["PARTS"] if fm.kind_of(p) in ("printable", "layout")]
+            if len(printable) != 1:
+                raise SystemExit("--part is required: printable parts are %s" % ", ".join(printable))
+            part = printable[0]
+        shape, _ = fm.build_part(ns, part)
+    except fm.ModelError as e:
+        raise SystemExit("model failed: %s" % e)
+    if shape is None:
+        raise SystemExit("part %r is empty" % part)
+    verts, tris = fm.tessellate(shape, tol)
+    return verts, drop_degenerate(tris), part
 
 
 def load_mesh_from_stl(path):
@@ -145,20 +161,6 @@ def load_mesh_from_stl(path):
     if not verts or not tris:
         raise ValueError(f"{path}: parsed no geometry")
     return verts, tris
-
-
-def render_scad(openscad, scad, defines):
-    """Render a .scad to a temporary geometry 3MF via the OpenSCAD CLI, return its path."""
-    tmp = Path(tempfile.mkdtemp(prefix="scad3mf_")) / "geometry.3mf"
-    cmd = [openscad]
-    for d in defines or []:
-        cmd += ["-D", d]
-    cmd += ["-o", str(tmp), str(scad)]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
-    if proc.returncode != 0 or not tmp.exists() or tmp.stat().st_size == 0:
-        sys.stderr.write(proc.stderr)
-        raise SystemExit(f"OpenSCAD render failed (exit {proc.returncode})")
-    return tmp
 
 
 # ----------------------------------------------------------------------------------
@@ -286,25 +288,6 @@ def builtin_machine(printer):
         ew, ed = excl.split("x")
         m["bed_exclude_area"] = ["0x0", f"{ew}x0", f"{ew}x{ed}", f"0x{ed}"]
     return m
-
-
-def find_openscad(explicit=None):
-    """An OpenSCAD executable: the one given, $OPENSCAD, PATH, then the usual install
-    folders (newest nightly first). None if there isn't one."""
-    for c in (explicit, os.environ.get("OPENSCAD")):
-        if c:
-            return c
-    for exe in ("openscad", "openscad-nightly"):
-        hit = shutil.which(exe)
-        if hit:
-            return hit
-    cands = []
-    for pat in (r"C:\Program Files\OpenSCAD*\openscad.exe", r"C:\Program Files (x86)\OpenSCAD*\openscad.exe",
-                "/Applications/OpenSCAD*.app/Contents/MacOS/OpenSCAD"):
-        cands += glob.glob(pat)
-    # newest dated build ("OpenSCAD-2026.06.19-x86-64") before the undated 2021 stable
-    ver = lambda p: re.findall(r"\d{4}\.\d\d\.\d\d", p) or ["0"]  # noqa: E731
-    return max(cands, key=ver) if cands else None
 
 
 def _find_preset_file(profiles_dir, ptype, name):
@@ -766,11 +749,11 @@ def _bbox_size(points):
     return [max(p[i] for p in points) - min(p[i] for p in points) for i in range(3)]
 
 
-def verify_3mf(path, verts, n_filaments, openscad):
+def verify_3mf(path, verts, n_filaments, roundtrip=True):
     """Check the written package; return (problems, note). Structure is always checked. When
-    OpenSCAD is available, the file is also re-imported through its import(), which uses
-    lib3mf (the reference 3MF library slicers use): lib3mf rejects a malformed package with
-    one uninformative line, so this is the check that catches what the structure pass can't.
+    the lib3mf Python package is importable (build123d installs it), the file is also read
+    back through lib3mf, the reference 3MF library slicers use: it rejects a malformed
+    package outright, so this is the check that catches what the structure pass can't.
     The re-imported size must match the mesh that went in (position differs by design: the
     part is placed on the plate)."""
     import xml.etree.ElementTree as ET
@@ -810,20 +793,30 @@ def verify_3mf(path, verts, n_filaments, openscad):
                 problems.append("different_settings_to_system has the wrong number of slots")
         except (KeyError, ValueError) as e:
             problems.append(f"project_settings.config: {e}")
-    if problems or not openscad:
-        return problems, "" if problems else "structure only (OpenSCAD not found for the lib3mf round trip)"
-    tmp = Path(tempfile.mkdtemp(prefix="rt3mf_"))
-    (tmp / "rt.scad").write_text(f'import("{Path(path).resolve().as_posix()}");\n')
-    proc = subprocess.run([openscad, "--export-format", "binstl", "-o", str(tmp / "rt.stl"),
-                           str(tmp / "rt.scad")], capture_output=True, text=True)
-    if proc.returncode != 0 or not (tmp / "rt.stl").exists() or "Could not read" in proc.stderr:
-        return [f"OpenSCAD/lib3mf could not re-import it: {proc.stderr.strip()[-300:]}"], ""
-    rv, _ = load_mesh_from_stl(tmp / "rt.stl")
-    want, got = _bbox_size(verts), _bbox_size(rv)
+    if problems or not roundtrip:
+        return problems, "" if problems else "structure only (round trip skipped)"
+    try:
+        import lib3mf
+    except ImportError:
+        return [], "structure only (lib3mf not installed for the round trip)"
+    try:
+        wrapper = lib3mf.get_wrapper()
+        model = wrapper.CreateModel()
+        model.QueryReader("3mf").ReadFromFile(str(Path(path).resolve()))
+        pts = []
+        it = model.GetMeshObjects()
+        while it.MoveNext():
+            mesh = it.GetCurrentMeshObject()
+            pts += [tuple(v.Coordinates) for v in mesh.GetVertices()]
+    except Exception as e:  # noqa: BLE001 - lib3mf raises its own ELib3MFException
+        return [f"lib3mf could not read it back: {e}"], ""
+    if not pts:
+        return ["lib3mf read the package but found no mesh"], ""
+    want, got = _bbox_size(verts), _bbox_size(pts)
     if any(abs(a - b) > 0.01 + 1e-4 * a for a, b in zip(want, got)):
-        return [f"re-imported size {got} != input {want}"], ""
-    shutil.rmtree(tmp, ignore_errors=True)
-    return [], "structure + OpenSCAD/lib3mf round trip, size %.2f x %.2f x %.2f mm matches" % tuple(got)
+        return [f"read-back size {got} != input {want}"], ""
+    return [], "structure + lib3mf %s round trip, size %.2f x %.2f x %.2f mm matches" % (
+        ".".join(str(x) for x in wrapper.GetLibraryVersion()), *got)
 
 
 # ----------------------------------------------------------------------------------
@@ -833,10 +826,11 @@ def verify_3mf(path, verts, n_filaments, openscad):
 def main():
     ap = argparse.ArgumentParser(description="Assemble a Bambu Studio project .3mf with settings baked in.")
     src = ap.add_mutually_exclusive_group(required=True)
-    src.add_argument("--scad", help="OpenSCAD source to render")
+    src.add_argument("--model", help="Python (build123d) model file to build")
     src.add_argument("--mesh", help="Existing geometry mesh: .3mf or .stl")
-    ap.add_argument("--openscad", help="OpenSCAD executable (default: $OPENSCAD, PATH, usual install dirs)")
-    ap.add_argument("-D", dest="defines", action="append", help="OpenSCAD -D define (repeatable)")
+    ap.add_argument("--part", help="with --model: the PARTS entry to pack (default: the only printable one)")
+    ap.add_argument("-D", dest="defines", action="append", help="with --model: override a parameter, name=value (repeatable)")
+    ap.add_argument("--tolerance", type=float, default=0.01, help="with --model: tessellation chord tolerance, mm")
     ap.add_argument("--out", required=True, help="Output .3mf path")
 
     ap.add_argument("--printer", default="X1C",
@@ -870,20 +864,15 @@ def main():
                     help="X1/P1 only: clear bed_exclude_area (the front-left cutter corner) for a "
                          "full-bed print; the user must fit Bambu's stopper clip (single colour only)")
     ap.add_argument("--no-verify", action="store_true",
-                    help="skip the OpenSCAD/lib3mf round trip of the written file")
+                    help="skip the lib3mf round trip of the written file")
 
     args = ap.parse_args()
     filaments = args.filament or []  # empty => don't bake a filament; user picks in Bambu Studio
     args.printer = resolve_printer_name(args.printer)
-    openscad = find_openscad(args.openscad)
-
     # 1) Geometry
-    if args.scad:
-        if not openscad:
-            raise SystemExit("OpenSCAD not found: pass --openscad <path to the executable>")
-        mesh_3mf = render_scad(openscad, args.scad, args.defines)
-        verts, tris = load_mesh_from_3mf(mesh_3mf)
-        default_name = Path(args.scad).with_suffix(".stl").name
+    if args.model:
+        verts, tris, part = build_model_mesh(args.model, args.part, args.defines, args.tolerance)
+        default_name = "%s-%s.stl" % (Path(args.model).stem, part)
     else:
         ext = Path(args.mesh).suffix.lower()
         verts, tris = (load_mesh_from_stl if ext == ".stl" else load_mesh_from_3mf)(args.mesh)
@@ -955,7 +944,7 @@ def main():
         print(f"  WARNING  : footprint reaches within 8mm of a bed edge - check first-layer "
               f"adhesion, or reduce the part size.")
     problems, note = verify_3mf(args.out, verts, len(cfg.get("filament_settings_id") or []),
-                                None if args.no_verify else openscad)
+                                not args.no_verify)
     if problems:
         print("  verify   : FAILED - " + "; ".join(problems))
         sys.exit(2)

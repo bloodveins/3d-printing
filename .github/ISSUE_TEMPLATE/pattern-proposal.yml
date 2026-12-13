@@ -46,11 +46,11 @@ body:
     validations:
       required: true
   - type: textarea
-    id: scad
+    id: code
     attributes:
-      label: OpenSCAD module or excerpt
-      description: The module or lines that make the feature, trimmed to it.
-      render: OpenSCAD
+      label: build123d code or excerpt
+      description: The function or lines that make the feature, trimmed to it.
+      render: Python
   - type: input
     id: date
     attributes:

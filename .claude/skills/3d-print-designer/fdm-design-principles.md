@@ -1,4 +1,4 @@
-# FDM Design Principles for OpenSCAD
+# FDM Design Principles
 
 ## The #1 Rule: Design for Print Orientation from the Start
 
@@ -157,20 +157,18 @@ When a feature must extend outward, build it gradually:
 
 ### Gothic Arches Instead of Round Arches
 
-A semicircular arch has a 0° overhang at the top (horizontal). A pointed/gothic arch with ≤45° sides is fully self-supporting. Use `hull()` of two offset circles for smooth gothic arch profiles.
+A semicircular arch has a 0° overhang at the top (horizontal). A pointed/gothic arch with ≤45° sides is fully self-supporting. Each side is an arc centred outside the opening on the springing line, placed so the two arcs meet at exactly 45°. (An equilateral arch is not enough: its sides reach 60° from vertical at the apex.)
 
-```openscad
-// Self-supporting gothic arch profile
-module gothic_arch(width, height) {
-    r = width / 2;
-    intersection() {
-        translate([-width/2, 0]) square([width, height]);
-        hull() {
-            translate([-width/4, 0]) circle(r=r);
-            translate([width/4, 0]) circle(r=r);
-        }
-    }
-}
+```python
+def gothic_arch(width, leg):
+    """2D opening, base on y=0: straight sides `leg` tall, then a pointed top whose sides never
+    pass 45° from vertical (apex 1.21*width above the springing line). Extrude it and cut it."""
+    w = width
+    c = w / (2 * (math.sqrt(2) - 1))   # arc centres, outside the opening
+    r = c + w / 2                      # each arc reaches the far springing point
+    top = (Pos(-c, leg) * Circle(r)) & (Pos(c, leg) * Circle(r)) \
+        & Pos(0, leg) * Rectangle(w, 2 * r, align=(Align.CENTER, Align.MIN))
+    return Rectangle(w, leg, align=(Align.CENTER, Align.MIN)) + top   # 2D: a shared edge fuses clean
 ```
 
 ### Bridges (Short Spans Without Support)
@@ -201,7 +199,7 @@ Standard horizontal holes have a 0-degree overhang at the top. Replace with tear
 - Top half: straight sides converging at 45 degrees to a point
 - All surfaces are self-supporting
 
-Use the `teardrop_hole(d, h, axis)` module in [openscad-reference.md](openscad-reference.md): its point stays at +Z for holes along X or Y.
+Use `teardrop_hole(d, length, axis)` in [build123d-reference.md](build123d-reference.md): its point stays at +Z for holes along X or Y.
 
 Use when: hole axis parallel to build plate, support-free printing needed, functional holes for bolts/shafts (bolt sits in circular bottom half).
 
@@ -215,16 +213,15 @@ First layer spreads 0.2-0.5mm wider due to bed squish.
 | PETG | 0.4-0.5mm |
 | ABS | 0.2-0.3mm |
 
-Use the `ef_base(size, ef)` module in [openscad-reference.md](openscad-reference.md): the first layers are inset by `ef` at 45° and full size above.
+Use `ef_bottom(part, ef)` in [build123d-reference.md](build123d-reference.md): it chamfers every edge at the part's lowest Z by `ef` at 45°.
 
 ### Mouse Ears (Built-In Brim Alternative)
 
 Small discs at corners for bed adhesion, easier to remove than slicer brim:
 
-```openscad
-module mouse_ear(d=15, h=0.2) {
-    cylinder(h=h, d=d, $fn=32);
-}
+```python
+def mouse_ear(d=15, h=0.2):
+    return Cylinder(d / 2, h, align=(Align.CENTER, Align.CENTER, Align.MIN))
 ```
 
 - Diameter: 10-20mm, thickness: 1 layer height
@@ -243,11 +240,11 @@ Wall thickness should be integer multiples of extrusion width (~1.125x nozzle di
 
 Non-multiple thickness forces weak "gap fill" passes. Always design to multiples.
 
-```openscad
-nozzle = 0.4;
-extrusion_w = nozzle * 1.125;
-walls = 4;
-wall_thickness = extrusion_w * walls; // 1.8mm
+```python
+nozzle = 0.4
+extrusion_w = nozzle * 1.125
+walls = 4
+wall_thickness = extrusion_w * walls  # 1.8mm
 ```
 
 ## Dimensional Accuracy

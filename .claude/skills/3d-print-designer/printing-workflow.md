@@ -1,73 +1,34 @@
-# Printing Workflow: OpenSCAD to Physical Print
+# Printing Workflow: Model to Physical Print
 
-Guide users from finished .scad model to successful 3D print.
+Guide users from the finished model files to a successful 3D print.
 
-## 1. Export from OpenSCAD
+## 1. The files you hand over
 
-### Standard Export (GUI)
-
-1. **F6** — Full CGAL render (required before export; may take minutes for complex models)
-2. Wait for "Rendering finished" in status bar
-3. **F7** — Export as STL (or File > Export > Export as STL)
+The model is built and exported in the session: the gate writes one STL per printed part (`<model>-<part>.stl`), and on a Bambu printer `make-bambu-3mf.py` writes a project `.3mf` with the settings baked in. The user never needs a CAD program.
 
 **Format choice:**
 - **STL** — Universal compatibility, works with all slicers
-- **3MF** — Modern alternative (OpenSCAD 2019.05+), smaller files, recommended for PrusaSlicer/OrcaSlicer/Bambu Studio
-- **Bambu project 3MF (settings baked in)** — for Bambu Lab printers, generate a `.3mf` that opens in Bambu Studio with all print settings pre-applied, skipping the manual translation in step 4. See [bambu-3mf-export.md](bambu-3mf-export.md).
+- **Bambu project 3MF (settings baked in)** — for Bambu Lab printers, a `.3mf` that opens in Bambu Studio or OrcaSlicer with all print settings pre-applied, skipping the manual translation in step 4. See [bambu-3mf-export.md](bambu-3mf-export.md).
+- **STEP** — on request, for users who want to edit the part in their own CAD (Fusion, FreeCAD, Onshape): `export_step(base(), "base.step")` from the model file. It's exact geometry, not a mesh.
 
-### Export Resolution
+### Changing a size later
 
-The skill's standard `$fn = $preview ? 32 : 64` handles most cases. For models with many small curves:
-
-```openscad
-// Alternative: dynamic resolution for export
-$fa = $preview ? 12 : 2;   // angle per segment
-$fs = $preview ? 2 : 0.5;  // minimum segment length (mm)
-```
-
-**Rule of thumb:** `$fa=2, $fs=0.5` gives excellent print quality without excessive file size.
-
-### Command-Line Export (Batch/Automation)
+Every user-facing dimension is a parameter at the top of the `.py`. A user with Python can rebuild a variant themselves:
 
 ```bash
-# Basic export
-openscad -o output.stl input.scad
-
-# Override parameters
-openscad -D "width=100" -D "height=50" -o box.stl box.scad
-
-# Batch: export multiple sizes (bash)
-for size in 10 20 30 40 50; do
-    openscad -D "size=$size" -o "part_${size}.stl" parametric_part.scad
-done
+python -m pip install build123d
+python verify-model.py model.py --build-volume 256x256x256 -D width=100 -D height=50 --export out/
 ```
 
-**Windows batch:**
-```batch
-FOR %%s IN (10,20,30,40,50) DO (
-    openscad -D "size=%%s" -o part_%%s.stl parametric_part.scad
-)
-```
-
-### Common Export Errors
-
-| Error | Cause | Fix |
-|-------|-------|-----|
-| Non-manifold geometry | Coincident faces in boolean ops | Use `fudge = 0.01` overlap (skill already enforces this) |
-| Model disappears after difference() | Zero-thickness result | Ensure cutting shapes don't exactly match outer geometry |
-| "Polyhedron conversion failed" | Complex boolean chain | Break into simpler operations; wrap with `render()` |
-| Angular small features | Global $fn too low for small radii | Set $fn locally on small cylinders/spheres |
+Otherwise they ask for the change in a new session, which reads the model's header and edits the parameter.
 
 ## 2. STL Validation
 
-**Check before slicing** — open STL in slicer and look for:
-- Missing faces or holes in the mesh
-- Inverted normals (inside-out surfaces)
-- Non-manifold warnings from slicer
+The gate already proves each exported part is one closed manifold body on the plate, so a slicer should import it clean. If a slicer still warns about the mesh:
+- Re-export from the model rather than repairing the STL, so the fix lives in the source
+- Note the warning: it points at a modelling issue (usually edge-only contact) to fix in the model
 
-**OpenSCAD tip:** Use Thrown Together view (F12) to spot face orientation issues before export.
-
-### Repair Tools (if needed)
+### Repair Tools (last resort, for meshes from elsewhere)
 
 | Tool | Platform | Best For |
 |------|----------|----------|
@@ -75,8 +36,6 @@ FOR %%s IN (10,20,30,40,50) DO (
 | **Microsoft 3D Builder** | Windows | One-click auto-repair, beginner-friendly |
 | **Meshmixer** | Win/Mac | Best all-around: auto + manual repair |
 | **MeshLab** | All | Advanced users, scripting, Linux |
-
-**Note:** Well-designed OpenSCAD models (using fudge overlap, no coincident faces) rarely need repair.
 
 ## 3. Slicer Import
 
@@ -97,7 +56,7 @@ All major slicers accept STL via drag-and-drop or Ctrl+I/Cmd+I:
 
 > **Bambu Lab users can skip this section.** Generate a settings-baked-in project 3MF ([bambu-3mf-export.md](bambu-3mf-export.md)) and Bambu Studio applies these settings automatically on open.
 
-The PRINT SETTINGS header in every generated .scad file maps directly to slicer settings:
+The PRINT SETTINGS header in every model file maps directly to slicer settings:
 
 ### Setting Mapping
 
@@ -225,9 +184,9 @@ ABS also wants an 8-15mm brim (8-10 lines on large parts), and a draft shield (a
 
 ### Slicer Verification
 - [ ] Correct printer and filament profiles selected
-- [ ] Print settings match the .scad PRINT SETTINGS header
+- [ ] Print settings match the model's PRINT SETTINGS header
 - [ ] Preview checked (no red flags)
-- [ ] Orientation matches the .scad recommendation
+- [ ] Orientation matches the model's recommendation (the STL is already in print orientation)
 
 ### First Layer Settings (for best adhesion)
 - First layer speed: 15-20 mm/s
@@ -254,9 +213,8 @@ Before printing critical parts with a new filament, run these calibrations:
 ## Remind Users
 
 After generating a model, include these steps:
-1. Preview in OpenSCAD (F5), check Thrown Together view (F12)
-2. Render (F6) and export STL (F7)
-3. Import into slicer, apply the PRINT SETTINGS from the file header
-4. Check slicer preview (walls, supports, first layer)
-5. Run pre-print checklist
-6. Print!
+1. Open the `.3mf` (Bambu) or import the STL into the slicer
+2. Without the 3MF, apply the PRINT SETTINGS from the model header
+3. Check slicer preview (walls, supports, first layer)
+4. Run pre-print checklist
+5. Print!
